@@ -44,6 +44,11 @@ fn main() -> Result<()> {
             flags |= ES_SYSTEM_REQUIRED;
         }
 
+        // Looks like the default is `-i` if nothing is selected.
+        if !args.display && !args.idle {
+            flags |= ES_SYSTEM_REQUIRED;
+        }
+
         flags
     };
 
