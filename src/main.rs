@@ -1,7 +1,26 @@
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 use clap::Parser;
-use windows::{Win32::{Foundation::{FALSE, HWND, LPARAM, TRUE, WAIT_FAILED, WPARAM}, System::{Console::{CTRL_C_EVENT, SetConsoleCtrlHandler}, Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState}, Threading::{CreateEventW, INFINITE, OpenProcess, PROCESS_ACCESS_RIGHTS, SetEvent, WaitForMultipleObjectsEx}}, UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, HWND_MESSAGE, KillTimer, MSG, PostMessageW, PostQuitMessage, SetParent, SetTimer, TranslateMessage, WM_TIMER, WM_USER}}, core::{BOOL, Result}};
+use windows::{
+    Win32::{
+        Foundation::{FALSE, HWND, LPARAM, TRUE, WAIT_FAILED, WPARAM},
+        System::{
+            Console::{CTRL_C_EVENT, SetConsoleCtrlHandler},
+            Power::{
+                ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+            },
+            Threading::{
+                CreateEventW, INFINITE, OpenProcess, PROCESS_ACCESS_RIGHTS, SetEvent,
+                WaitForMultipleObjectsEx,
+            },
+        },
+        UI::WindowsAndMessaging::{
+            DispatchMessageW, GetMessageW, HWND_MESSAGE, KillTimer, MSG, PostMessageW,
+            PostQuitMessage, SetParent, SetTimer, TranslateMessage, WM_TIMER, WM_USER,
+        },
+    },
+    core::{BOOL, Result},
+};
 use windows_window::Window;
 
 use crate::{cli::CliArgs, handle::Handle};
@@ -43,11 +62,9 @@ fn main() -> Result<()> {
         .on_message({
             move |_hwnd, message, _wparam, _lparam| {
                 match message {
-                    WM_SHOULDQUIT | WM_TIMER => {
-                        unsafe {
-                            PostQuitMessage(0);
-                        }
-                    }
+                    WM_SHOULDQUIT | WM_TIMER => unsafe {
+                        PostQuitMessage(0);
+                    },
                     _ => {}
                 }
                 None
@@ -62,7 +79,14 @@ fn main() -> Result<()> {
     }
 
     // Store the window handle somewhere the ctrl handler can access it.
-    MESSAGE_WINDOW_HANDLE.compare_exchange(0, window_handle.0 as isize, Ordering::SeqCst, Ordering::SeqCst).expect("Couldn't save the message window handle!");
+    MESSAGE_WINDOW_HANDLE
+        .compare_exchange(
+            0,
+            window_handle.0 as isize,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        )
+        .expect("Couldn't save the message window handle!");
 
     unsafe {
         SetThreadExecutionState(flags);
@@ -73,9 +97,8 @@ fn main() -> Result<()> {
     }
 
     let timer = if let Some(timeout_seconds) = args.timeout {
-        let timer = unsafe {
-            SetTimer(Some(window_handle), TIMER_ID, timeout_seconds * 1000, None)
-        };
+        let timer =
+            unsafe { SetTimer(Some(window_handle), TIMER_ID, timeout_seconds * 1000, None) };
         if timer == 0 {
             return Err(windows::core::Error::from_thread());
         }
@@ -83,7 +106,7 @@ fn main() -> Result<()> {
     } else {
         None
     };
-    
+
     // Setup process wait
     let process_wait = if let Some(pid) = args.wait {
         let process_handle = unsafe {
@@ -99,21 +122,25 @@ fn main() -> Result<()> {
             let cancel_handle = cancel_handle.clone();
             move || -> Result<()> {
                 let handles = &[process_handle.as_raw(), cancel_handle.as_raw()];
-                let wait_result = unsafe {
-                    WaitForMultipleObjectsEx(handles, false, INFINITE, false)
-                };
+                let wait_result =
+                    unsafe { WaitForMultipleObjectsEx(handles, false, INFINITE, false) };
                 let signal_quit = || {
                     let window_handle = MESSAGE_WINDOW_HANDLE.load(Ordering::SeqCst);
                     unsafe {
-                        let _ = PostMessageW(Some(HWND(window_handle as *mut _)), WM_SHOULDQUIT, WPARAM(0), LPARAM(0));
+                        let _ = PostMessageW(
+                            Some(HWND(window_handle as *mut _)),
+                            WM_SHOULDQUIT,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
                     }
                 };
                 match wait_result {
                     WAIT_FAILED => {
                         signal_quit();
-                        return Err(windows::core::Error::from_thread())
+                        return Err(windows::core::Error::from_thread());
                     }
-                    _  => {
+                    _ => {
                         // In this case, we don't care which one was signaled or abandoned
                         signal_quit();
                     }
@@ -165,14 +192,17 @@ extern "system" fn ctrl_handler(ctrl_ty: u32) -> BOOL {
                     // Something is wrong
                     panic!("We should have a message-only window!");
                 }
-                if let Err(error) = PostMessageW(Some(HWND(window_handle as *mut _)), WM_SHOULDQUIT, WPARAM(0), LPARAM(0)) {
+                if let Err(error) = PostMessageW(
+                    Some(HWND(window_handle as *mut _)),
+                    WM_SHOULDQUIT,
+                    WPARAM(0),
+                    LPARAM(0),
+                ) {
                     panic!("Error posting message: {:?}", error);
                 }
             }
             TRUE
         }
-        _ => {
-            FALSE
-        }
+        _ => FALSE,
     }
 }

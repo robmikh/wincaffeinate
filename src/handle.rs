@@ -1,4 +1,7 @@
-use windows::Win32::{Foundation::{CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE}, System::Threading::GetCurrentProcess};
+use windows::Win32::{
+    Foundation::{CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE},
+    System::Threading::GetCurrentProcess,
+};
 
 #[repr(transparent)]
 pub struct Handle(HANDLE);
@@ -30,14 +33,15 @@ impl Clone for Handle {
         let mut new_handle = HANDLE(std::ptr::null_mut());
         unsafe {
             DuplicateHandle(
-                GetCurrentProcess(), 
-                self.0, 
-                GetCurrentProcess(), 
+                GetCurrentProcess(),
+                self.0,
+                GetCurrentProcess(),
                 &mut new_handle,
                 0,
                 false,
-                DUPLICATE_SAME_ACCESS
-            ).expect("Failed to duplicate handle!");
+                DUPLICATE_SAME_ACCESS,
+            )
+            .expect("Failed to duplicate handle!");
         }
         Handle(new_handle)
     }
