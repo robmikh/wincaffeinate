@@ -46,3 +46,20 @@ impl Clone for Handle {
         Handle(new_handle)
     }
 }
+
+pub fn duplicate_handle(handle: HANDLE) -> HANDLE {
+    let mut new_handle = HANDLE(std::ptr::null_mut());
+    unsafe {
+        DuplicateHandle(
+            GetCurrentProcess(),
+            handle,
+            GetCurrentProcess(),
+            &mut new_handle,
+            0,
+            false,
+            DUPLICATE_SAME_ACCESS,
+        )
+        .expect("Failed to duplicate handle!");
+    }
+    new_handle
+}

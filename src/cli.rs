@@ -24,4 +24,7 @@ pub struct CliArgs {
     // Wait for the process with the specified pid to exit.
     #[clap(short)]
     pub wait: Option<u32>,
+
+    pub utility: Option<String>,
+    pub command_arguments: Vec<String>,
 }

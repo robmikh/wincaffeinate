@@ -78,11 +78,11 @@ fn open_process(pid: u32) -> Result<Handle> {
     Ok(Handle::attach(handle))
 }
 
-fn create_event(initial_state: bool) -> Result<Handle> {
+pub fn create_event(initial_state: bool) -> Result<Handle> {
     let handle = unsafe { CreateEventW(None, true, initial_state, None)? };
     Ok(Handle::attach(handle))
 }
 
-fn post_message(window: HWND, message: u32) -> Result<()> {
+pub fn post_message(window: HWND, message: u32) -> Result<()> {
     unsafe { PostMessageW(Some(window), message, WPARAM(0), LPARAM(0)) }
 }

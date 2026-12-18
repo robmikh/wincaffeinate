@@ -19,11 +19,12 @@ use windows::{
 };
 use windows_window::Window;
 
-use crate::{cli::CliArgs, process::ProcessWait};
+use crate::{cli::CliArgs, process::ProcessWait, utility::UtilityWait};
 
 mod cli;
 mod handle;
 mod process;
+mod utility;
 mod wait;
 
 static MESSAGE_WINDOW_HANDLE: AtomicIsize = AtomicIsize::new(0);
@@ -31,8 +32,22 @@ const WM_SHOULDQUIT: u32 = WM_USER + 1;
 const TIMER_ID: usize = 27;
 
 fn main() -> Result<()> {
-    let args = CliArgs::parse();
+    let mut args = CliArgs::parse();
 
+    if args.utility.is_some() && args.wait.is_some() {
+        // Ignore the process wait
+        args.wait = None;
+    }
+
+    let exit_code = run(&args)?;
+    if let Some(exit_code) = exit_code {
+        std::process::exit(exit_code as i32);
+    }
+
+    Ok(())
+}
+
+fn run(args: &CliArgs) -> Result<Option<u32>> {
     let flags = {
         let mut flags = ES_CONTINUOUS;
 
@@ -52,6 +67,9 @@ fn main() -> Result<()> {
         flags
     };
 
+    // The timer behaves slightly differently if we're launching a utility
+    let has_utility = args.utility.is_some();
+
     // We need to create a message-only window.
     let window = Window::new("caffeinate")
         .style(0)
@@ -62,9 +80,20 @@ fn main() -> Result<()> {
         .on_message({
             move |_hwnd, message, _wparam, _lparam| {
                 match message {
-                    WM_SHOULDQUIT | WM_TIMER => unsafe {
+                    WM_SHOULDQUIT => unsafe {
                         PostQuitMessage(0);
                     },
+                    WM_TIMER => {
+                        if has_utility {
+                            unsafe {
+                                SetThreadExecutionState(ES_CONTINUOUS);
+                            }
+                        } else {
+                            unsafe {
+                                PostQuitMessage(0);
+                            }
+                        }
+                    }
                     _ => {}
                 }
                 None
@@ -115,6 +144,16 @@ fn main() -> Result<()> {
         None
     };
 
+    // Setup the utility wait
+    let utility_wait = if let Some(utility_name) = &args.utility {
+        let utility_args: Vec<_> = args.command_arguments.iter().map(|x| x.as_str()).collect();
+        let utility_wait =
+            UtilityWait::new(&utility_name, &utility_args, window_handle, WM_SHOULDQUIT)?;
+        Some(utility_wait)
+    } else {
+        None
+    };
+
     let mut message = MSG::default();
     unsafe {
         while GetMessageW(&mut message, None, 0, 0).into() {
@@ -138,7 +177,12 @@ fn main() -> Result<()> {
         process_wait.join()?;
     }
 
-    Ok(())
+    let mut exit_code = None;
+    if let Some(utility_wait) = utility_wait {
+        exit_code = utility_wait.join()?;
+    }
+
+    Ok(exit_code)
 }
 
 extern "system" fn ctrl_handler(ctrl_ty: u32) -> BOOL {
