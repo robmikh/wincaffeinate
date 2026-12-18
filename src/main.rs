@@ -3,16 +3,13 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use clap::Parser;
 use windows::{
     Win32::{
-        Foundation::{FALSE, HWND, LPARAM, TRUE, WAIT_FAILED, WPARAM},
+        Foundation::{FALSE, HWND, LPARAM, TRUE, WPARAM},
         System::{
             Console::{CTRL_C_EVENT, SetConsoleCtrlHandler},
             Power::{
                 ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
             },
-            Threading::{
-                CreateEventW, INFINITE, OpenProcess, PROCESS_ACCESS_RIGHTS, SetEvent,
-                WaitForMultipleObjectsEx,
-            },
+            Threading::{CreateEventW, OpenProcess, PROCESS_ACCESS_RIGHTS, SetEvent},
         },
         UI::WindowsAndMessaging::{
             DispatchMessageW, GetMessageW, HWND_MESSAGE, KillTimer, MSG, PostMessageW,
@@ -23,10 +20,15 @@ use windows::{
 };
 use windows_window::Window;
 
-use crate::{cli::CliArgs, handle::Handle};
+use crate::{
+    cli::CliArgs,
+    handle::Handle,
+    wait::{WaitResult, wait_for_multiple_objects},
+};
 
 mod cli;
 mod handle;
+mod wait;
 
 static MESSAGE_WINDOW_HANDLE: AtomicIsize = AtomicIsize::new(0);
 const WM_SHOULDQUIT: u32 = WM_USER + 1;
@@ -122,8 +124,7 @@ fn main() -> Result<()> {
             let cancel_handle = cancel_handle.clone();
             move || -> Result<()> {
                 let handles = &[process_handle.as_raw(), cancel_handle.as_raw()];
-                let wait_result =
-                    unsafe { WaitForMultipleObjectsEx(handles, false, INFINITE, false) };
+                let wait_result = wait_for_multiple_objects(handles, false, None, false);
                 let signal_quit = || {
                     let window_handle = MESSAGE_WINDOW_HANDLE.load(Ordering::SeqCst);
                     unsafe {
@@ -136,9 +137,9 @@ fn main() -> Result<()> {
                     }
                 };
                 match wait_result {
-                    WAIT_FAILED => {
+                    WaitResult::Failed(error) => {
                         signal_quit();
-                        return Err(windows::core::Error::from_thread());
+                        return Err(error);
                     }
                     _ => {
                         // In this case, we don't care which one was signaled or abandoned
