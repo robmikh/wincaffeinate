@@ -1,0 +1,127 @@
+use std::sync::atomic::{AtomicIsize, Ordering};
+
+use clap::Parser;
+use windows::{Win32::{Foundation::{FALSE, HWND, LPARAM, TRUE, WPARAM}, System::{Console::{CTRL_C_EVENT, SetConsoleCtrlHandler}, Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState}}, UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, HWND_MESSAGE, KillTimer, MSG, PostMessageW, PostQuitMessage, SetParent, SetTimer, TranslateMessage, WM_TIMER, WM_USER}}, core::{BOOL, Result}};
+use windows_window::Window;
+
+use crate::cli::CliArgs;
+
+mod cli;
+
+static MESSAGE_WINDOW_HANDLE: AtomicIsize = AtomicIsize::new(0);
+const WM_CTRLCPRESSED: u32 = WM_USER + 1;
+const TIMER_ID: usize = 27;
+
+fn main() -> Result<()> {
+    let args = CliArgs::parse();
+
+    let flags = {
+        let mut flags = ES_CONTINUOUS;
+
+        if args.display {
+            flags |= ES_DISPLAY_REQUIRED;
+        }
+
+        if args.idle {
+            flags |= ES_SYSTEM_REQUIRED;
+        }
+
+        flags
+    };
+
+    // We need to create a message-only window.
+    let window = Window::new("caffeinate")
+        .style(0)
+        .ex_style(0)
+        .no_redirection_bitmap()
+        .client_size(0, 0)
+        .visible(false)
+        .on_message({
+            move |_hwnd, message, _wparam, _lparam| {
+                match message {
+                    WM_CTRLCPRESSED | WM_TIMER => {
+                        unsafe {
+                            PostQuitMessage(0);
+                        }
+                    }
+                    _ => {}
+                }
+                None
+            }
+        })
+        .create()?;
+    let window_handle = HWND(window.hwnd());
+    // WindowBuilder doesn't have a way to specify a parent, so we need
+    // to manually reparent our window.
+    unsafe {
+        SetParent(window_handle, Some(HWND_MESSAGE))?;
+    }
+
+    // Store the window handle somewhere the ctrl handler can access it.
+    MESSAGE_WINDOW_HANDLE.compare_exchange(0, window_handle.0 as isize, Ordering::SeqCst, Ordering::SeqCst).expect("Couldn't save the message window handle!");
+
+    unsafe {
+        SetThreadExecutionState(flags);
+    }
+
+    unsafe {
+        SetConsoleCtrlHandler(Some(ctrl_handler), true)?;
+    }
+
+    let timer = if let Some(timeout_seconds) = args.timeout {
+        let timer = unsafe {
+            SetTimer(Some(window_handle), TIMER_ID, timeout_seconds * 1000, None)
+        };
+        if timer == 0 {
+            return Err(windows::core::Error::from_thread());
+        }
+        Some(TIMER_ID)
+    } else {
+        None
+    };
+    
+    // TODO: Setup process wait
+
+    let mut message = MSG::default();
+    unsafe {
+        while GetMessageW(&mut message, None, 0, 0).into() {
+            let _ = TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
+
+    unsafe {
+        SetThreadExecutionState(ES_CONTINUOUS);
+    }
+
+    if let Some(timer) = timer {
+        unsafe {
+            KillTimer(Some(window_handle), timer)?;
+        }
+    }
+
+    // TODO: Tear down process wait
+
+    Ok(())
+}
+
+extern "system" fn ctrl_handler(ctrl_ty: u32) -> BOOL {
+    match ctrl_ty {
+        CTRL_C_EVENT => {
+            unsafe {
+                let window_handle = MESSAGE_WINDOW_HANDLE.load(Ordering::SeqCst);
+                if window_handle == 0 {
+                    // Something is wrong
+                    panic!("We should have a message-only window!");
+                }
+                if let Err(error) = PostMessageW(Some(HWND(window_handle as *mut _)), WM_CTRLCPRESSED, WPARAM(0), LPARAM(0)) {
+                    panic!("Error posting message: {:?}", error);
+                }
+            }
+            TRUE
+        }
+        _ => {
+            FALSE
+        }
+    }
+}
