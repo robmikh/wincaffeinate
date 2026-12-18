@@ -1,16 +1,20 @@
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 use clap::Parser;
-use windows::{Win32::{Foundation::{FALSE, HWND, LPARAM, TRUE, WPARAM}, System::{Console::{CTRL_C_EVENT, SetConsoleCtrlHandler}, Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState}}, UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, HWND_MESSAGE, KillTimer, MSG, PostMessageW, PostQuitMessage, SetParent, SetTimer, TranslateMessage, WM_TIMER, WM_USER}}, core::{BOOL, Result}};
+use windows::{Win32::{Foundation::{FALSE, HWND, LPARAM, TRUE, WAIT_FAILED, WPARAM}, System::{Console::{CTRL_C_EVENT, SetConsoleCtrlHandler}, Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState}, Threading::{CreateEventW, INFINITE, OpenProcess, PROCESS_ACCESS_RIGHTS, SetEvent, WaitForMultipleObjectsEx}}, UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, HWND_MESSAGE, KillTimer, MSG, PostMessageW, PostQuitMessage, SetParent, SetTimer, TranslateMessage, WM_TIMER, WM_USER}}, core::{BOOL, Result}};
 use windows_window::Window;
 
-use crate::cli::CliArgs;
+use crate::{cli::CliArgs, handle::Handle};
 
 mod cli;
+mod handle;
 
 static MESSAGE_WINDOW_HANDLE: AtomicIsize = AtomicIsize::new(0);
-const WM_CTRLCPRESSED: u32 = WM_USER + 1;
+const WM_SHOULDQUIT: u32 = WM_USER + 1;
 const TIMER_ID: usize = 27;
+
+// TODO: Why is this missing from the windows crate?
+const SYNCHRONIZE: PROCESS_ACCESS_RIGHTS = PROCESS_ACCESS_RIGHTS(0x00100000);
 
 fn main() -> Result<()> {
     let args = CliArgs::parse();
@@ -39,7 +43,7 @@ fn main() -> Result<()> {
         .on_message({
             move |_hwnd, message, _wparam, _lparam| {
                 match message {
-                    WM_CTRLCPRESSED | WM_TIMER => {
+                    WM_SHOULDQUIT | WM_TIMER => {
                         unsafe {
                             PostQuitMessage(0);
                         }
@@ -80,7 +84,48 @@ fn main() -> Result<()> {
         None
     };
     
-    // TODO: Setup process wait
+    // Setup process wait
+    let process_wait = if let Some(pid) = args.wait {
+        let process_handle = unsafe {
+            let handle = OpenProcess(SYNCHRONIZE, false, pid)?;
+            Handle::attach(handle)
+        };
+        let cancel_handle = unsafe {
+            let handle = CreateEventW(None, true, false, None)?;
+            Handle::attach(handle)
+        };
+        let join_handle = std::thread::spawn({
+            let process_handle = process_handle.clone();
+            let cancel_handle = cancel_handle.clone();
+            move || -> Result<()> {
+                let handles = &[process_handle.as_raw(), cancel_handle.as_raw()];
+                let wait_result = unsafe {
+                    WaitForMultipleObjectsEx(handles, false, INFINITE, false)
+                };
+                let signal_quit = || {
+                    let window_handle = MESSAGE_WINDOW_HANDLE.load(Ordering::SeqCst);
+                    unsafe {
+                        let _ = PostMessageW(Some(HWND(window_handle as *mut _)), WM_SHOULDQUIT, WPARAM(0), LPARAM(0));
+                    }
+                };
+                match wait_result {
+                    WAIT_FAILED => {
+                        signal_quit();
+                        return Err(windows::core::Error::from_thread())
+                    }
+                    _  => {
+                        // In this case, we don't care which one was signaled or abandoned
+                        signal_quit();
+                    }
+                }
+
+                Ok(())
+            }
+        });
+        Some((process_handle, cancel_handle, join_handle))
+    } else {
+        None
+    };
 
     let mut message = MSG::default();
     unsafe {
@@ -100,7 +145,13 @@ fn main() -> Result<()> {
         }
     }
 
-    // TODO: Tear down process wait
+    // Tear down process wait
+    if let Some((_process_handle, cancel_handle, join_handle)) = process_wait {
+        unsafe {
+            SetEvent(cancel_handle.as_raw())?;
+        }
+        join_handle.join().expect("Failed to join thread!")?;
+    }
 
     Ok(())
 }
@@ -114,7 +165,7 @@ extern "system" fn ctrl_handler(ctrl_ty: u32) -> BOOL {
                     // Something is wrong
                     panic!("We should have a message-only window!");
                 }
-                if let Err(error) = PostMessageW(Some(HWND(window_handle as *mut _)), WM_CTRLCPRESSED, WPARAM(0), LPARAM(0)) {
+                if let Err(error) = PostMessageW(Some(HWND(window_handle as *mut _)), WM_SHOULDQUIT, WPARAM(0), LPARAM(0)) {
                     panic!("Error posting message: {:?}", error);
                 }
             }
