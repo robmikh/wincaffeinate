@@ -148,7 +148,7 @@ fn run(args: &CliArgs) -> Result<Option<u32>> {
     let utility_wait = if let Some(utility_name) = &args.utility {
         let utility_args: Vec<_> = args.command_arguments.iter().map(|x| x.as_str()).collect();
         let utility_wait =
-            UtilityWait::new(&utility_name, &utility_args, window_handle, WM_SHOULDQUIT)?;
+            UtilityWait::new(utility_name, &utility_args, window_handle, WM_SHOULDQUIT)?;
         Some(utility_wait)
     } else {
         None

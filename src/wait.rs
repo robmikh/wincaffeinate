@@ -45,9 +45,8 @@ pub fn wait_for_multiple_objects(
             let index = wait_result.0 - WAIT_ABANDONED_0.0;
             WaitResult::Abandoned(index as usize)
         }
-        _ if wait_result.0 >= WAIT_OBJECT_0.0
-            && wait_result.0 < WAIT_OBJECT_0.0 + handles.len() as u32 =>
-        {
+        // WAIT_OBJECT_0 is 0, so a u32 will always be >= 0
+        _ if wait_result.0 < WAIT_OBJECT_0.0 + handles.len() as u32 => {
             let index = wait_result.0 - WAIT_OBJECT_0.0;
             WaitResult::Signaled(index as usize)
         }
